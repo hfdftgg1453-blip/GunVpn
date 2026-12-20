@@ -1,4 +1,4 @@
-name: Build GunVPN Native
+name: Build GunVPN APK
 
 on:
   push:
@@ -17,52 +17,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Gradle 8.5
+        uses: gradle/actions/setup-gradle@v4
         with:
-          packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
-
-      - name: Clone v2rayNG
-        run: |
-          git clone --depth 1 --branch 1.8.29 https://github.com/2dust/v2rayNG.git v2rayng
-
-      - name: Download libv2ray.aar
-        run: |
-          mkdir -p v2rayng/app/libs
-          URL=$(curl -s https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/latest | grep browser_download_url | grep -E '\.(aar|zip)' | head -n1 | cut -d '"' -f 4)
-          curl -fL "$URL" -o /tmp/lv
-          if [[ "$URL" == *.zip ]]; then
-            unzip -o /tmp/lv -d /tmp/lv_dir
-            find /tmp/lv_dir -name "libv2ray.aar" -exec cp {} v2rayng/app/libs/libv2ray.aar \;
-          else
-            cp /tmp/lv v2rayng/app/libs/libv2ray.aar
-          fi
-
-      - name: Fetch free VLESS configs
-        run: |
-          mkdir -p v2rayng/app/src/main/assets
-          cd v2rayng/app/src/main/assets
-          curl -sL --max-time 20 "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/All_Configs_Sub.txt" | grep -E "^vless://" > gunvpn_sub.txt || true
-          sort -u gunvpn_sub.txt | head -n 150 > clean.txt || true
-          mv clean.txt gunvpn_sub.txt || true
-
-      - name: Patch to GunVPN
-        run: |
-          cd v2rayng
-          sed -i 's/v2rayNG/GunVPN/g' app/src/main/res/values/strings.xml || true
-          sed -i 's/v2rayNG/GunVPN/g' app/src/main/res/values-ru/strings.xml || true
-          sed -i 's/com\.v2ray\.ang/com.gunvpn.native/g' app/build.gradle.kts || true
-          sed -i 's/com\.v2ray\.ang/com.gunvpn.native/g' app/build.gradle || true
+          gradle-version: '8.5'
 
       - name: Build APK
         run: |
-          cd v2rayng
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          echo "android.useAndroidX=true" > gradle.properties
+          echo "android.enableJetifier=true" >> gradle.properties
+          echo "org.gradle.jvmargs=-Xmx2048m" >> gradle.properties
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: GunVPN-native-apk
-          path: v2rayng/app/build/outputs/apk/debug/*.apk
+          name: GunVPN-apk
+          path: app/build/outputs/apk/debug/*.apk
