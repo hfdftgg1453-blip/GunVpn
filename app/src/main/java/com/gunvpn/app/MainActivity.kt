@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -49,18 +50,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleUrl(url: String): Boolean {
         return when {
             url.startsWith("intent:") -> {
-                try {
-                    val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(intent)
-                } catch (e: Exception) {
-                    try {
-                        val fallback = url.substringAfter("browser_fallback_url=", "")
-                        if (fallback.isNotEmpty()) {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback)))
-                        }
-                    } catch (_: Exception) {}
-                }
+                openV2RayTun()
                 true
             }
             url.startsWith("http://") || url.startsWith("https://") || url.startsWith("tg:") -> {
@@ -73,12 +63,55 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openV2RayTun() {
+        val candidates = listOf(
+            "com.v2raytun.android",
+            "com.v2raytun.app",
+            "com.v2raytun",
+            "com.v2ray.tun",
+            "app.v2raytun.android",
+            "org.v2raytun.android"
+        )
+
+        for (pkg in candidates) {
+            try {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return
+            } catch (_: Exception) {}
+        }
+
+        // Если точный пакет не подошёл — ищем по названию среди установленных
+        try {
+            val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = packageManager.queryIntentActivities(mainIntent, 0)
+            for (res in apps) {
+                val pkg = res.activityInfo.packageName
+                if (pkg == packageName) continue
+                val label = try { res.loadLabel(packageManager).toString().lowercase() } catch (e: Exception) { "" }
+                val search = "$pkg $label"
+                if (search.contains("v2raytun") || search.contains("v2ray tun")) {
+                    val launch = packageManager.getLaunchIntentForPackage(pkg)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(launch)
+                        return
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Если v2RayTun вообще не найден
+        try {
+            startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {}
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
-        }
+        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
     }
 }
