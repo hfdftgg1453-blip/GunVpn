@@ -1,7 +1,5 @@
 name: Build GunVPN Native
 
-name: Build GunVPN Native
-
 on:
   push:
     branches: [ main ]
@@ -22,93 +20,41 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          log-accepted-android-sdk-licenses: false
           packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
 
-      - name: Clone v2rayNG 1.8.29
+      - name: Clone v2rayNG
         run: |
-          git clone --depth 1 --branch 1.8.29 --recurse-submodules --shallow-submodules https://github.com/2dust/v2rayNG.git v2rayng
+          git clone --depth 1 --branch 1.8.29 https://github.com/2dust/v2rayNG.git v2rayng
 
       - name: Download libv2ray.aar
-        uses: robinraju/release-downloader@v1.10
-        with:
-          repository: '2dust/AndroidLibXrayLite'
-          tag: 'v1.8.29'
-          fileName: 'libv2ray.aar'
-          out-file-path: 'v2rayng/app/libs'
+        run: |
+          mkdir -p v2rayng/app/libs
+          URL=$(curl -s https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/latest | grep browser_download_url | grep -E '\.(aar|zip)' | head -n1 | cut -d '"' -f 4)
+          curl -fL "$URL" -o /tmp/lv
+          if [[ "$URL" == *.zip ]]; then
+            unzip -o /tmp/lv -d /tmp/lv_dir
+            find /tmp/lv_dir -name "libv2ray.aar" -exec cp {} v2rayng/app/libs/libv2ray.aar \;
+          else
+            cp /tmp/lv v2rayng/app/libs/libv2ray.aar
+          fi
 
-      - name: Fetch fresh free VLESS configs
+      - name: Fetch free VLESS configs
         run: |
           mkdir -p v2rayng/app/src/main/assets
           cd v2rayng/app/src/main/assets
-          : > gunvpn_sub.txt
+          curl -sL --max-time 20 "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/All_Configs_Sub.txt" | grep -E "^vless://" > gunvpn_sub.txt || true
+          sort -u gunvpn_sub.txt | head -n 150 > clean.txt || true
+          mv clean.txt gunvpn_sub.txt || true
 
-          for url in \
-            "https://raw.githubusercontent.com/barry-far/V2ray-Configs/main/All_Configs_Sub.txt" \
-            "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt" \
-            "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.txt" \
-            "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/server.txt"
-          do
-            curl -sL --max-time 20 "$url" | grep -E "^vless://" >> gunvpn_sub.txt || true
-          done
-
-          sort -u gunvpn_sub.txt | head -n 150 > clean.txt
-          mv clean.txt gunvpn_sub.txt
-          echo "Baked configs: $(wc -l < gunvpn_sub.txt)"
-
-      - name: Patch to GunVPN + auto-import
+      - name: Patch to GunVPN
         run: |
           cd v2rayng
           sed -i 's/v2rayNG/GunVPN/g' app/src/main/res/values/strings.xml || true
           sed -i 's/v2rayNG/GunVPN/g' app/src/main/res/values-ru/strings.xml || true
-          sed -i 's/com\.v2ray\.ang/com.gunvpn.app/g' app/build.gradle.kts || true
-          sed -i 's/com\.v2ray\.ang/com.gunvpn.app/g' app/build.gradle || true
+          sed -i 's/com\.v2ray\.ang/com.gunvpn.native/g' app/build.gradle.kts || true
+          sed -i 's/com\.v2ray\.ang/com.gunvpn.native/g' app/build.gradle || true
 
-          echo "android.useAndroidX=true" > gradle.properties
-          echo "org.gradle.jvmargs=-Xmx2048m" >> gradle.properties
-
-          python3 - <<'PY'
-          import glob, re
-          files = glob.glob("app/src/main/java/**/MainActivity.kt", recursive=True)
-          if not files:
-              raise SystemExit("MainActivity.kt not found")
-          path = files[0]
-          code = open(path, "r", encoding="utf-8").read()
-          snippet = '''
-              android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                  try {
-                      val prefs = getSharedPreferences("gunvpn_auto_import_done", MODE_PRIVATE)
-                      if (!prefs.getBoolean("done", false) && assets.list("")?.contains("gunvpn_sub.txt") == true) {
-                          prefs.edit().putBoolean("done", true).apply()
-                          val ss = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
-                          val port = ss.localPort
-                          Thread {
-                              try {
-                                  val client = ss.accept()
-                                  val out = client.getOutputStream()
-                                  val bytes = assets.open("gunvpn_sub.txt").readBytes()
-                                  val hdr = "HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: " + bytes.size + "\\r\\nConnection: close\\r\\n\\r\\n"
-                                  out.write(hdr.toByteArray())
-                                  out.write(bytes)
-                                  out.flush()
-                                  client.close()
-                                  ss.close()
-                              } catch (e: Exception) {}
-                          }.start()
-                          val u = "v2rayng://install-sub?url=" + android.net.Uri.encode("http://127.0.0.1:" + port + "/gunvpn_sub.txt")
-                          startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)).setPackage(packageName))
-                      }
-                  } catch (e: Exception) {}
-              }, 1500)
-          '''
-          m = re.search(r'override fun onCreate\([^)]*\)\s*\{', code)
-          if m:
-              idx = m.end()
-              code = code[:idx] + "\n" + snippet + "\n" + code[idx:]
-          open(path, "w", encoding="utf-8").write(code)
-          PY
-
-      - name: Build GunVPN Native APK
+      - name: Build APK
         run: |
           cd v2rayng
           echo "sdk.dir=$ANDROID_HOME" > local.properties
