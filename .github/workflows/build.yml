@@ -1,5 +1,7 @@
 name: Build GunVPN Native
 
+name: Build GunVPN Native
+
 on:
   push:
     branches: [ main ]
@@ -17,9 +19,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
+
       - name: Clone v2rayNG 1.8.29
         run: |
           git clone --depth 1 --branch 1.8.29 --recurse-submodules --shallow-submodules https://github.com/2dust/v2rayNG.git v2rayng
+
+      - name: Download libv2ray.aar
+        uses: robinraju/release-downloader@v1.10
+        with:
+          repository: '2dust/AndroidLibXrayLite'
+          tag: 'v1.8.29'
+          fileName: 'libv2ray.aar'
+          out-file-path: 'v2rayng/app/libs'
 
       - name: Fetch fresh free VLESS configs
         run: |
@@ -39,14 +55,6 @@ jobs:
           sort -u gunvpn_sub.txt | head -n 150 > clean.txt
           mv clean.txt gunvpn_sub.txt
           echo "Baked configs: $(wc -l < gunvpn_sub.txt)"
-
-      - name: Download libv2ray.aar
-        run: |
-          cd v2rayng
-          mkdir -p app/libs
-          if [ ! -f app/libs/libv2ray.aar ]; then
-            curl -fL -o app/libs/libv2ray.aar "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" || true
-          fi
 
       - name: Patch to GunVPN + auto-import
         run: |
@@ -104,8 +112,6 @@ jobs:
         run: |
           cd v2rayng
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
